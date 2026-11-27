@@ -1560,6 +1560,8 @@ for (const p of platformList) {
 // 平台默认配置生成后，按素材库约定覆盖声明默认值（不改平台配置文件本身）
 DEFAULT_PLATFORM_CONFIGS.douyin.aiContent = '内容由AI生成'
 DEFAULT_PLATFORM_CONFIGS.kuaishou.aiContent = '内容为AI生成'
+// 视频号：新添加的视频默认标注为 AI 生成，不再落在「无需标注」
+DEFAULT_PLATFORM_CONFIGS.channels.channelsMarkTag = '含AI生成内容'
 
 const platformConfigs = reactive(JSON.parse(JSON.stringify(DEFAULT_PLATFORM_CONFIGS)))
 
@@ -1914,53 +1916,98 @@ function resetAccountOverride(accountId) {
   ElMessage.success('已恢复为渠道默认设置')
 }
 
-// 上传视频/选素材时按"左侧选中层级"决定 title 填充范围:
-//   - 选中账号:仅替换该账号的 title(其它字段保留)
-//   - 选中平台:替换所选平台的 title,并替换该平台下所有已勾选账号的 accountOverrides.title
-//   - 什么都没选(默认):替换所有平台的 title + 所有已勾选账号的 accountOverrides.title
-// 直接绕过 watch(form) 的 diff,避免 diff 跳过更新。
-function fillTitleForAccount(accountId, title) {
-  const existing = accountOverrides[accountId]
-  accountOverrides[accountId] = existing
-    ? { ...existing, title }
-    : { title }
-  if (selectedAccountId.value === accountId) {
-    form.title = title
+// 从素材文件名解析标题/标签：标题取第一个 # 之前，标签取 # 后面的内容。
+// 与 90_tools/prepare_batch.py 的 parse_filename 保持一致，避免前端添加视频后又变回全默认标签。
+function parseVideoMeta(name) {
+  const raw = String(name || '').replace(/\.[^.]+$/, '')
+  const cleaned = raw.replace(/\[[^\]]*\]/g, '').trim()
+  const hashIdx = cleaned.indexOf('#')
+  const title = (hashIdx >= 0 ? cleaned.slice(0, hashIdx) : cleaned).trim() || '未命名'
+  const tags = []
+  if (hashIdx >= 0) {
+    const re = /#([^#]+)/g
+    let m
+    while ((m = re.exec(cleaned.slice(hashIdx))) !== null) {
+      const tag = m[1].replace(/[_\-—•✨“”"'`、`\s]+/g, ' ').trim()
+      if (tag && !tags.includes(tag)) tags.push(tag)
+    }
+  }
+  return { title, description: title, tags }
+}
+
+const META_DEFAULT_TAGS = ['AI动画', '古风', '萌娃']
+function isDefaultTags(tags) {
+  return Array.isArray(tags) && tags.length === META_DEFAULT_TAGS.length
+    && META_DEFAULT_TAGS.every(t => tags.includes(t))
+}
+
+// 只补空字段：用户已填过的描述/标签不被覆盖；标签仍是默认值时才用文件名解析结果替换。
+function metaPatch(existing, meta, withTitle) {
+  const patch = {}
+  if (withTitle) patch.title = meta.title
+  if (!String(existing?.description || '').trim()) patch.description = meta.description
+  const tags = existing?.tags
+  if (meta.tags.length && (!Array.isArray(tags) || tags.length === 0 || isDefaultTags(tags))) {
+    patch.tags = meta.tags
+  }
+  return patch
+}
+
+// 队列快照是普通对象（不是活状态），添加视频时直接补快照
+function patchSnapshotMeta(snap, meta, withTitle) {
+  const pcs = snap.platformConfigs || {}
+  for (const key of Object.keys(pcs)) {
+    if (pcs[key]) Object.assign(pcs[key], metaPatch(pcs[key], meta, withTitle))
+  }
+  const aos = snap.accountOverrides || {}
+  for (const aid of Object.keys(aos)) {
+    if (aos[aid]) Object.assign(aos[aid], metaPatch(aos[aid], meta, withTitle))
   }
 }
 
-function fillTitleForPlatform(platformKey, title) {
-  if (platformConfigs[platformKey]) {
-    platformConfigs[platformKey].title = title
+function applyMetaPatchToForm(patch, platformKey, accountId) {
+  if (selectedPlatform.value && selectedPlatform.value === platformKey
+      && (!accountId || accountId === selectedAccountId.value)) {
+    syncFormToMergedSettings()
+  } else if (!selectedPlatform.value) {
+    Object.assign(form, patch)
   }
-  // 替换该平台下所有已勾选账号的 accountOverrides.title
+}
+
+// 上传视频/选素材时按“左侧选中层级”决定填充范围，和原来的 title 填充规则一致。
+function fillVideoMetaForAccount(accountId, meta, withTitle) {
+  const existing = accountOverrides[accountId] || {}
+  const patch = metaPatch(existing, meta, withTitle)
+  if (Object.keys(patch).length) accountOverrides[accountId] = { ...existing, ...patch }
+  applyMetaPatchToForm(patch, selectedPlatform.value, accountId)
+}
+
+function fillVideoMetaForPlatform(platformKey, meta, withTitle) {
+  if (platformConfigs[platformKey]) {
+    Object.assign(platformConfigs[platformKey], metaPatch(platformConfigs[platformKey], meta, withTitle))
+  }
   const group = accountGroups.value.find(g => g.key === platformKey)
   if (group) {
     for (const acc of group.accounts) {
       if (!publishAccountIds.has(acc.id)) continue
-      const existing = accountOverrides[acc.id]
-      accountOverrides[acc.id] = existing
-        ? { ...existing, title }
-        : { title }
+      const existing = accountOverrides[acc.id] || {}
+      const patch = metaPatch(existing, meta, withTitle)
+      if (Object.keys(patch).length) accountOverrides[acc.id] = { ...existing, ...patch }
     }
   }
-  if (selectedPlatform.value === platformKey && !selectedAccountId.value) {
-    form.title = title
-  }
+  applyMetaPatchToForm(metaPatch({}, meta, withTitle), platformKey, null)
 }
 
-function fillTitleForAllPlatformsAndAccounts(title) {
+function fillVideoMetaForAll(meta, withTitle) {
   for (const key of Object.keys(platformConfigs)) {
-    platformConfigs[key].title = title
+    Object.assign(platformConfigs[key], metaPatch(platformConfigs[key], meta, withTitle))
   }
   for (const aid of publishAccountIds) {
-    if (accountOverrides[aid]) {
-      accountOverrides[aid] = { ...accountOverrides[aid], title }
-    } else {
-      accountOverrides[aid] = { title }
-    }
+    const existing = accountOverrides[aid] || {}
+    const patch = metaPatch(existing, meta, withTitle)
+    if (Object.keys(patch).length) accountOverrides[aid] = { ...existing, ...patch }
   }
-  form.title = title
+  applyMetaPatchToForm(metaPatch({}, meta, withTitle), selectedPlatform.value, null)
 }
 
 // ========== Auto-save ==========
@@ -2680,18 +2727,8 @@ async function onVideosAdded(responses) {
     snap.commonConfig.coverPortrait = null
     snap.commonConfig.coverLandscape169 = null
     snap.commonConfig.coverPortrait916 = null
-    // 标题自动填文件名（autoFillTitle 开启时），平台级 + 账号级覆盖
-    if (appStore.autoFillTitle) {
-      const title = videoData.name.replace(/\.[^.]+$/, '')
-      const pcs = snap.platformConfigs || {}
-      for (const key of Object.keys(pcs)) {
-        if (pcs[key]) pcs[key].title = title
-      }
-      const aos = snap.accountOverrides || {}
-      for (const aid of Object.keys(aos)) {
-        if (aos[aid]) aos[aid].title = title
-      }
-    }
+    // 按文件名补标题/描述/标签：标题受 autoFillTitle 控制，描述和标签只在空/默认时补
+    patchSnapshotMeta(snap, parseVideoMeta(videoData.name), appStore.autoFillTitle)
     videoQueue.value.push(snap)
   }
   ElMessage.success(`已添加 ${list.length} 个视频（已继承当前配置）`)
@@ -2962,18 +2999,14 @@ async function onVideoUploaded(d) {
   }
   videoUploadDialogVisible.value = false
   ElMessage.success('视频上传成功')
-  if (appStore.autoFillTitle) {
-    const title = videoData.name.replace(/\.[^.]+$/, '')
-    if (selectedAccountId.value) {
-      // 选中账号:仅替换该账号的 title
-      fillTitleForAccount(selectedAccountId.value, title)
-    } else if (selectedPlatform.value) {
-      // 选中平台:替换所选平台 + 该平台下所有已勾选账号的 title
-      fillTitleForPlatform(selectedPlatform.value, title)
-    } else {
-      // 什么都没选(默认):全量替换所有平台 + 所有已勾选账号的 title
-      fillTitleForAllPlatformsAndAccounts(title)
-    }
+  // 按选中层级补标题/描述/标签；标题受 autoFillTitle 控制，描述和标签只补空值/默认值
+  const videoMeta = parseVideoMeta(videoData.name)
+  if (selectedAccountId.value) {
+    fillVideoMetaForAccount(selectedAccountId.value, videoMeta, appStore.autoFillTitle)
+  } else if (selectedPlatform.value) {
+    fillVideoMetaForPlatform(selectedPlatform.value, videoMeta, appStore.autoFillTitle)
+  } else {
+    fillVideoMetaForAll(videoMeta, appStore.autoFillTitle)
   }
   triggerFrameExtraction(videoData, videoUploadTarget.value)
   // 后台自动补默认封面（4 比例，可手动替换）
@@ -3017,18 +3050,14 @@ function onMaterialSelect(material) {
       })
     }
     ElMessage.success('视频已设置')
-    if (appStore.autoFillTitle) {
-      const title = material.name.replace(/\.[^.]+$/, '')
-      if (selectedAccountId.value) {
-        // 选中账号:仅替换该账号的 title
-        fillTitleForAccount(selectedAccountId.value, title)
-      } else if (selectedPlatform.value) {
-        // 选中平台:替换所选平台 + 该平台下所有已勾选账号的 title
-        fillTitleForPlatform(selectedPlatform.value, title)
-      } else {
-        // 什么都没选(默认):全量替换所有平台 + 所有已勾选账号的 title
-        fillTitleForAllPlatformsAndAccounts(title)
-      }
+    // 按选中层级补标题/描述/标签；标题受 autoFillTitle 控制，描述和标签只补空值/默认值
+    const materialMeta = parseVideoMeta(material.name)
+    if (selectedAccountId.value) {
+      fillVideoMetaForAccount(selectedAccountId.value, materialMeta, appStore.autoFillTitle)
+    } else if (selectedPlatform.value) {
+      fillVideoMetaForPlatform(selectedPlatform.value, materialMeta, appStore.autoFillTitle)
+    } else {
+      fillVideoMetaForAll(materialMeta, appStore.autoFillTitle)
     }
     triggerFrameExtraction(material, materialLibraryVideoTarget.value)
     // 后台自动补默认封面（4 比例，可手动替换）
