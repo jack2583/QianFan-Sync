@@ -83,6 +83,9 @@ def process_one(item: Path, cfg: dict, category: str | None,
                 retries: int, dry_run: bool) -> bool:
     """校验 -> 上传 -> 按需重试，全部针对同一个视频。"""
     print(f"\n=== 处理 {item.name} ===")
+    if not item.is_dir():
+        print(f"  [失败] 目录不存在，跳过: {item}")
+        return False
     repair_meta(item)
 
     if dry_run:
@@ -184,10 +187,16 @@ def main() -> int:
         if row["status"] == "error":
             fail_count += 1
             print(f"  [失败] 预处理失败: {row['source']}，继续处理下一个视频")
+        elif row["status"] == "skipped":
+            print(f"  [跳过] {row['source']} 已处理过（{row['id']}），不重复上传")
         elif row["status"] == "would_prepare":
             ok_count += 1
         else:
             item = ql.INBOX / row["id"]
+            if not item.is_dir():
+                fail_count += 1
+                print(f"  [失败] 目录不存在: {item}，继续处理下一个视频")
+                continue
             if process_one(item, cfg, args.category, retries, args.dry_run):
                 ok_count += 1
             else:
