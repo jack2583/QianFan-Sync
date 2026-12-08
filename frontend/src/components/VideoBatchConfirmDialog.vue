@@ -153,6 +153,7 @@
           <el-tooltip placement="top">
             <template #content>
               按起始时间与间隔，自动算出每个「视频 × 平台」的定时发布时间并填入各平台。<br />
+              间隔可选「分钟」或「天」：设为 1 天即每天这个时间点发布（间隔最多 11 天），排程总跨度不超过 14 天。<br />
               上方的「发布间隔」仍照常生效（控制操作节奏、避免连续操作触发风控），与平台定时时刻互不影响。
             </template>
             <el-icon class="autosched-help"><QuestionFilled /></el-icon>
@@ -177,8 +178,18 @@
             </div>
             <div class="aparam">
               <span class="aparam-label">不同视频间隔</span>
-              <el-input-number v-model="videoInterval" :min="1" :max="1440" :step="1" controls-position="right" style="width: 110px" />
-              <span class="aparam-unit">分钟</span>
+              <el-input-number
+                v-model="videoInterval"
+                :min="1"
+                :max="videoIntervalUnit === 'days' ? 11 : 1440"
+                :step="1"
+                controls-position="right"
+                style="width: 110px"
+              />
+              <el-select v-model="videoIntervalUnit" style="width: 80px">
+                <el-option label="分钟" value="minutes" />
+                <el-option label="天" value="days" />
+              </el-select>
             </div>
             <div class="aparam">
               <span class="aparam-label">同视频不同平台间隔</span>
@@ -272,7 +283,18 @@ const intervalMinutes = ref(30)
 const autoEnabled = ref(false)
 const startAt = ref(defaultStartAt())
 const videoInterval = ref(60)
+// 间隔单位：分钟（沿用原行为）或天（1 天 = 每天这个时间点发布，最多 11 天）
+const videoIntervalUnit = ref('minutes')
 const platformInterval = ref(15)
+
+// 排程计算只认分钟；按天间隔在此换算
+const effectiveVideoIntervalMinutes = computed(() =>
+  Number(videoInterval.value) * (videoIntervalUnit.value === 'days' ? 1440 : 1)
+)
+// 切换单位时重置为对应默认值，避免「60 分钟」被误当成「60 天」
+watch(videoIntervalUnit, (unit) => {
+  videoInterval.value = unit === 'days' ? 1 : 60
+})
 
 // rows 由父组件构造，每项含 accounts: [{id, platformKey, platformName, accountName}]
 const autoPlan = computed(() => {
@@ -281,7 +303,7 @@ const autoPlan = computed(() => {
     rows: props.rows,
     selectedIndexes: selectedIndexes.value,
     startAt: startAt.value,
-    videoInterval: videoInterval.value,
+    videoInterval: effectiveVideoIntervalMinutes.value,
     platformInterval: platformInterval.value,
   })
 })
@@ -373,7 +395,7 @@ function onConfirm() {
       ? {
         enabled: true,
         start_at: startAt.value,
-        video_interval_minutes: Number(videoInterval.value) || 0,
+        video_interval_minutes: effectiveVideoIntervalMinutes.value,
         platform_interval_minutes: Number(platformInterval.value) || 0,
       }
       : null,

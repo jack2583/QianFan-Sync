@@ -91,7 +91,8 @@ export function computeAutoSchedule({ rows, selectedIndexes, startAt, videoInter
   const rowMap = new Map((rows || []).map((r) => [r.index, r]))
   const sorted = [...new Set(selectedIndexes || [])].sort((a, b) => a - b)
   const today0 = startOfDay(now)
-  const globalMax = today0 + GLOBAL_MAX_DAYS * 86400000
+  // 与起始时间选择器保持一致：今天起 14 天内「按日期」计算，第 14 天全天可选
+  const globalMaxDayEnd = today0 + (GLOBAL_MAX_DAYS + 1) * 86400000
 
   let lastTs = -Infinity
   sorted.forEach((rowIndex, i) => {
@@ -134,12 +135,12 @@ export function computeAutoSchedule({ rows, selectedIndexes, startAt, videoInter
         return
       }
 
-      // 通用：必须晚于当前时间，且不超过全局 14 天
+      // 通用：必须晚于当前时间，且不超过全局 14 天（按日期，与选择器一致）
       if (ts <= now.getTime()) {
         err('定时时刻必须晚于当前时间')
         return
       }
-      if (ts > globalMax) {
+      if (ts >= globalMaxDayEnd) {
         err(`超出可选范围（${GLOBAL_MAX_DAYS} 天内）`)
         return
       }
