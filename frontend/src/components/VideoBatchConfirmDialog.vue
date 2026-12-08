@@ -186,10 +186,11 @@
                 controls-position="right"
                 style="width: 110px"
               />
-              <el-select v-model="videoIntervalUnit" style="width: 80px">
-                <el-option label="分钟" value="minutes" />
-                <el-option label="天" value="days" />
-              </el-select>
+              <el-radio-group v-model="videoIntervalUnit" size="small">
+                <el-radio-button value="minutes">分钟</el-radio-button>
+                <el-radio-button value="days">天</el-radio-button>
+              </el-radio-group>
+              <span v-if="videoIntervalUnit === 'days'" class="aparam-unit">每天这个时间点</span>
             </div>
             <div class="aparam">
               <span class="aparam-label">同视频不同平台间隔</span>
