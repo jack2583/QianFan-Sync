@@ -2719,6 +2719,14 @@ async function onVideosAdded(responses) {
       duration: d.duration ?? 0,
     }
     const snap = JSON.parse(JSON.stringify(base))
+    // 媒体字段不继承：base 的 accountOverrides/platformOverrides 里可能冻结着
+    // 当前视频的媒体路径，而账号级优先级最高，会让新视频全部发成同一个旧视频。
+    for (const ov of Object.values(snap.accountOverrides || {})) {
+      for (const k of MEDIA_KEYS) delete ov[k]
+    }
+    for (const ov of Object.values(snap.platformOverrides || {})) {
+      for (const k of MEDIA_KEYS) delete ov[k]
+    }
     snap.commonConfig = snap.commonConfig || {}
     snap.commonConfig.videoLandscape = _slimMaterial(videoData)
     snap.commonConfig.videoPortrait = null
