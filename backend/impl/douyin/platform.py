@@ -433,6 +433,8 @@ class DouyinPlatform(BasePlatform):
         tag_value = kwargs.get("tag_value", "")
         mini_link = kwargs.get("mini_link", "")
         mix_id = kwargs.get("mix_id", "")
+        # 保存权限：默认 False（不允许他人下载/保存此作品）
+        allow_save = bool(kwargs.get("douyin_allow_save", False))
 
         # 打印发布参数摘要
         logger.info("[发布参数] 标题: %s", title)
@@ -447,6 +449,7 @@ class DouyinPlatform(BasePlatform):
         logger.info("[发布参数] 合集ID: %s", mix_id or "无")
         logger.info("[发布参数] 热点词: %s", hotspot or "无")
         logger.info("[发布参数] AI内容声明: %s", ai_content or "无")
+        logger.info("[发布参数] 保存权限: %s", "允许" if allow_save else "不允许")
 
         # Resolve full paths
         account_paths = [str(Path(BASE_DIR / "cookiesFile" / f)) for f in account_file]
@@ -505,6 +508,7 @@ class DouyinPlatform(BasePlatform):
                         tag_value=tag_value,
                         mini_link=mini_link,
                         mix_id=mix_id,
+                        allow_save=allow_save,
                     )
 
         logger.info("=" * 60)
@@ -536,6 +540,7 @@ class DouyinPlatform(BasePlatform):
         tag_value="",
         mini_link="",
         mix_id="",
+        allow_save=False,
     ):
         """Upload a single video to one Douyin account."""
         logger.info("[上传视频] 开始上传视频: %s", file_path)
@@ -678,6 +683,10 @@ class DouyinPlatform(BasePlatform):
                 if hotspot:
                     logger.info("[设置热点] 开始设置热点词: %s", hotspot)
                     await self._set_hotspot(page, hotspot)
+
+                # 保存权限：默认不允许他人下载/保存此作品
+                logger.info("[保存权限] 开始设置保存权限: %s", "允许" if allow_save else "不允许")
+                await self._set_save_permission(page, allow_save)
 
                 # Schedule if needed
                 if (
@@ -856,105 +865,140 @@ class DouyinPlatform(BasePlatform):
         await pause_after_input()
 
     # ------------------------------------------------------------------
+    # Helper: set save/download permission (保存权限)
+    # ------------------------------------------------------------------
+
+    @staticmethod
+    async def _set_save_permission(page, allow_save: bool):
+        """设置抖音发布页「保存权限」：允许 / 不允许他人下载保存作品。
+
+        2026-11-30 发布页 DOM 踩点：「保存权限」区块内是两个
+        ``label.radio-d4zkru``（文本「允许 」/「不允许 」），选中态由 label 上的
+        ``data-checked="true"`` 标识。默认页面选中「允许」，需要显式切到「不允许」。
+        可选项，失败不阻塞发布，但会打 warning 便于排查。
+        """
+        want_label = "允许" if allow_save else "不允许"
+        logger.info("[保存权限] 目标: %s", want_label)
+        try:
+            # 定位含「保存权限」标题的区块，再在其中找两个 radio label
+            block = page.locator(
+                "div[class*='content-']",
+                has=page.get_by_text("保存权限", exact=True),
+            )
+            # 取最贴近 radio 的那个容器：优先用 download-content 类
+            dl = page.locator("[class*='download-content']")
+            if await dl.count():
+                scope = dl.first
+            elif await block.count():
+                scope = block.last
+            else:
+                logger.warning("[保存权限] 未找到保存权限区块，跳过")
+                return
+
+            radios = scope.locator("label.radio-d4zkru")
+            if not await radios.count():
+                logger.warning("[保存权限] 未找到 radio 选项，跳过")
+                return
+
+            changed = False
+            for i in range(await radios.count()):
+                rb = radios.nth(i)
+                text = (await rb.inner_text() or "").strip()
+                checked = (await rb.get_attribute("data-checked")) == "true"
+                is_target = "不允许" in text if not allow_save else (text == "允许" or ("允许" in text and "不允许" not in text))
+                # checked=True 表示该 label 已被选中。目标未被选中才需要点击切换。
+                if is_target:
+                    if not checked:
+                        await rb.click()
+                        await asyncio.sleep(0.4)
+                        changed = True
+                    logger.info("[保存权限] 已设置为: %s (点击=%s)", want_label, changed)
+                    break
+            else:
+                logger.warning("[保存权限] 未找到目标选项「%s」", want_label)
+                return
+
+            # 校验最终选中态
+            final = ""
+            for i in range(await radios.count()):
+                rb = radios.nth(i)
+                if (await rb.get_attribute("data-checked")) == "true":
+                    final = (await rb.inner_text() or "").strip()
+                    break
+            logger.info("[保存权限] 当前选中: %s", final or "(未知)")
+            if allow_save and "不允许" in final:
+                logger.warning("[保存权限] 校验异常：期望允许，实际「%s」", final)
+            elif not allow_save and "不允许" not in final:
+                logger.warning("[保存权限] 校验异常：期望不允许，实际「%s」", final)
+        except Exception as exc:
+            logger.warning("[保存权限] 设置失败(非阻塞): %s", exc)
+
+    # ------------------------------------------------------------------
     # Helper: set schedule time
     # ------------------------------------------------------------------
 
     @staticmethod
     async def _set_schedule_time(page, publish_date):
-        # 抖音使用字节 Semi Design 的 dateTime 选择器：日期与时间分属两个视图，
-        # 由 .semi-datepicker-switch 切换；dateTime 模式需手动确认(needConfirm)。
-        # 仅往输入框敲文本+回车只能可靠设置日期，时间(HH:MM)会被丢弃，
-        # 因此必须切到时间滚轮(.semi-datepicker-switch-time)分别选时/分。
+        """在抖音发布页设置定时发布时间。
+
+        2026-11-30 实测结论：抖音的 Semi Design 日期时间输入框可以直接
+        ``fill('YYYY-MM-DD HH:mm')`` + Enter，组件会同步更新日期面板(对应日期格
+        变为 semi-datepicker-day-selected)和输入框值，是最可靠的方式。
+
+        旧的「逐格点日期 + 点时间滚轮」方式实测不可靠：面板默认停在当前月份，
+        目标日期格根本不在 DOM 里(日志「未找到可选日期」)；滚轮项点击后值也不
+        变化，最后输入框保留成页面默认值(如 2026-11-30 14:03)，导致发布出去的
+        定时时间与界面设置不一致。
+
+        校验失败会抛 RuntimeError 中止本次发布 —— 宁可发布失败，也绝不把错误
+        的定时时间发布出去。
+        """
         if isinstance(publish_date, int) and publish_date == 0:
             return
 
         dt = publish_date
         expected = dt.strftime("%Y-%m-%d %H:%M")
         logger.info("[定时发布] 开始设置定时发布时间: %s", expected)
+        input_sel = '.semi-input[placeholder="日期和时间"]'
+
         try:
             # 1. 选择「定时发布」单选项
             await page.locator("[class^='radio']:has-text('定时发布')").click()
-            await asyncio.sleep(1)
+            await asyncio.sleep(0.6)
 
-            # 2. 打开日期时间选择面板
-            await page.locator('.semi-input[placeholder="日期和时间"]').click()
-            await asyncio.sleep(1)
+            # 2. 直接 fill 完整字符串（日期 + 时间一次写入，组件自动同步面板）
+            inp = page.locator(input_sel)
+            await inp.click()
+            await asyncio.sleep(0.3)
+            await inp.fill(expected)
+            await asyncio.sleep(0.2)
+            await page.keyboard.press("Enter")
+            await asyncio.sleep(0.6)
 
-            # 3. 选择日期：点击对应日期格(title=YYYY-MM-DD，排除禁用日期)
-            iso_date = dt.strftime("%Y-%m-%d")
-            day_cell = page.locator(
-                f'.semi-datepicker-day:not(.semi-datepicker-day-disabled)[title="{iso_date}"]'
+            # 3. 校验输入框最终值；不一致则关闭面板再校验一次（blur 提交）
+            final_val = await inp.input_value()
+            if not final_val or expected not in final_val:
+                try:
+                    await page.locator("body").click(position={"x": 5, "y": 5})
+                except Exception:
+                    pass
+                await asyncio.sleep(0.4)
+                final_val = await inp.input_value()
+
+            if final_val and expected in final_val:
+                logger.info("[定时发布] 校验成功，输入框值: %s", final_val)
+                return
+
+            raise RuntimeError(
+                f"[定时发布] 设置失败：期望 {expected}，抖音页面实际为 "
+                f"{final_val!r}。为避免发布错误时间，已中止本次发布。"
             )
-            if await day_cell.count():
-                await day_cell.first.click()
-                logger.info("[定时发布] 日期已选择: %s", iso_date)
-            else:
-                logger.warning("[定时发布] 未找到可选日期 %s，跳过日期选择", iso_date)
-            await asyncio.sleep(0.5)
-
-            # 4. 切换到时间选择滚轮
-            switch_time = page.locator('.semi-datepicker-switch-time')
-            if await switch_time.count():
-                await switch_time.first.click()
-                logger.info("[定时发布] 已切换到时间选择滚轮")
-                await asyncio.sleep(1)
-            else:
-                logger.warning("[定时发布] 未找到时间切换开关 .semi-datepicker-switch-time")
-
-            # 5. 选择小时(滚轮内 li 文本为纯数字；选中项带「时」后缀，has_text 均可命中)
-            hour = dt.strftime("%H")
-            hour_item = (
-                page.locator('.semi-scrolllist-item-wheel.undefined-list-hour li')
-                .filter(has_text=hour)
-            )
-            if await hour_item.count():
-                await hour_item.first.click()
-                logger.info("[定时发布] 小时已选择: %s", hour)
-            else:
-                logger.warning("[定时发布] 未找到小时项 %s", hour)
-            await asyncio.sleep(0.4)
-
-            # 6. 选择分钟
-            minute = dt.strftime("%M")
-            minute_item = (
-                page.locator('.semi-scrolllist-item-wheel.undefined-list-minute li')
-                .filter(has_text=minute)
-            )
-            if await minute_item.count():
-                await minute_item.first.click()
-                logger.info("[定时发布] 分钟已选择: %s", minute)
-            else:
-                logger.warning("[定时发布] 未找到分钟项 %s", minute)
-            await asyncio.sleep(0.4)
-
-            # 7. 确认(dateTime 模式需点「确定」；找不到则回车兜底)
-            confirmed = False
-            confirm_btn = page.locator('.semi-popover button:has-text("确定")')
-            if await confirm_btn.count():
-                await confirm_btn.first.click()
-                confirmed = True
-                logger.info("[定时发布] 已点击「确定」确认")
-            if not confirmed:
-                await page.keyboard.press("Enter")
-                logger.info("[定时发布] 未找到确认按钮，已按 Enter 兜底")
-            await asyncio.sleep(1)
-
-            # 8. 校验输入框最终值，便于排查时间是否真的生效
-            try:
-                final_val = await page.input_value(
-                    '.semi-input[placeholder="日期和时间"]'
-                )
-                if final_val and dt.strftime("%H:%M") in final_val:
-                    logger.info("[定时发布] 校验成功，输入框值: %s", final_val)
-                else:
-                    logger.warning(
-                        "[定时发布] 校验异常，输入框值: %s（期望含 %s）",
-                        final_val, dt.strftime("%H:%M"),
-                    )
-            except Exception:
-                pass
+        except RuntimeError:
+            raise
         except Exception as exc:
-            logger.error("[定时发布] 设置定时发布时间失败: %s", exc)
+            raise RuntimeError(
+                f"[定时发布] 设置过程中异常: {exc}。为避免发布错误时间，已中止本次发布。"
+            ) from exc
 
     # ------------------------------------------------------------------
     # Helper: set product link (购物车)

@@ -55,7 +55,7 @@ export const DECLARATION_BATCH_OPTIONS = [
  * tiktok 的 aiContent 是开关布尔值。
  */
 export const DECLARATION_FIELD_MAP = {
-  xiaohongshu: { field: 'aiContent', ai: '笔记含AI合成内容' },
+  xiaohongshu: { field: 'aiContent', none: '无需声明', ai: '笔记含AI合成内容' },
   channels: { field: 'channelsMarkTag', none: '无需标注', ai: '含AI生成内容' },
   douyin: { field: 'aiContent', none: '无需添加自主声明', ai: '内容由AI生成' },
   kuaishou: { field: 'aiContent', none: DECLARATION_NONE, ai: '内容为AI生成' },
@@ -164,8 +164,9 @@ export const PLATFORMS = {
       ] },
       { key: 'isOriginal', label: '原创声明', type: 'radio', options: [{ label: '原创', value: true }, { label: '非原创', value: false }] },
       { key: 'scheduleTime', label: '定时发布', type: 'datetime', placeholder: '选择时间' },
+      { key: 'douyinAllowSave', label: '允许保存视频（关闭后他人不可下载/保存此作品）', type: 'switch' },
     ],
-    defaultSettings: { title: '', description: '', tags: [], aiContent: '', isOriginal: false, scheduleTime: '', videoFormat: '' },
+    defaultSettings: { title: '', description: '', tags: [], aiContent: '', isOriginal: false, scheduleTime: '', videoFormat: '', douyinAllowSave: false },
   },
   KUAISHOU: {
     id: 4,

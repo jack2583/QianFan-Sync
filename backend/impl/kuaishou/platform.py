@@ -795,12 +795,13 @@ class KuaishouPlatform(BasePlatform):
         ks_location_name = kwargs.get("ks_location_name", "") or ""
         ks_visibility = kwargs.get("ks_visibility", "") or ""
         # 互动设置三项:页面默认全勾选,缺省(旧草稿/旧调用)视为 True 保持页面默认
-        def _ks_bool(key: str) -> bool:
+        def _ks_bool(key: str, default: bool = True) -> bool:
             val = kwargs.get(key)
-            return True if val is None else bool(val)
+            return default if val is None else bool(val)
 
         ks_allow_same_frame = _ks_bool("ks_allow_same_frame")
-        ks_allow_download = _ks_bool("ks_allow_download")
+        # 「允许下载此作品」默认关闭：他人不可下载/保存此作品
+        ks_allow_download = _ks_bool("ks_allow_download", default=False)
         ks_nearby_show = _ks_bool("ks_nearby_show")
 
         # 固定使用 4:3 横版封面（用户要求），竖版/通用仅作缺失兜底
@@ -883,7 +884,7 @@ class KuaishouPlatform(BasePlatform):
         ks_location_name: str = "",
         ks_visibility: str = "",
         ks_allow_same_frame: bool = True,
-        ks_allow_download: bool = True,
+        ks_allow_download: bool = False,
         ks_nearby_show: bool = True,
     ):
         browser = await self.create_browser(headless=False)

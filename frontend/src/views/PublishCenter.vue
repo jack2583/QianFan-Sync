@@ -1098,7 +1098,7 @@ import { materialsApi } from '@/api/materials'
 import { getFileUrl } from '@/utils/storage'
 import { http } from '@/utils/request'
 import { accountApi } from '@/api/account'
-import { platformList, getPlatformByKey, platformKeyToId, platformNameToKey } from '@/config/platforms'
+import { platformList, getPlatformByKey, platformKeyToId, platformNameToKey, DECLARATION_FIELD_MAP } from '@/config/platforms'
 import { validateVideoForPlatform, validateTitleForPlatform, validateDescForPlatform, countCharsWithEmoji } from '@/config/videoLimits'
 import { publishGuideSteps, GUIDE_KEYS, isGuideDone, markGuideDone } from '@/config/guides'
 import { computeAutoSchedule } from '@/utils/autoSchedule'
@@ -1367,6 +1367,8 @@ function mergeConfig(common, platformDefault, platformOv, accountOv) {
     tagValue: accountOv?.tagValue ?? platformOv?.tagValue ?? platformDefault?.tagValue ?? '',
     mixId: accountOv?.mixId ?? platformOv?.mixId ?? platformDefault?.mixId ?? '',
     mixData: accountOv?.mixData ?? platformOv?.mixData ?? platformDefault?.mixData ?? null,
+    // 抖音「保存权限」：默认不允许他人下载/保存作品（false=不允许）
+    douyinAllowSave: accountOv?.douyinAllowSave ?? platformOv?.douyinAllowSave ?? platformDefault?.douyinAllowSave ?? false,
     // B 站
     topic: accountOv?.topic ?? platformOv?.topic ?? platformDefault?.topic ?? '',
     // 视频号
@@ -1527,7 +1529,7 @@ const landscapeCoverFrames = computed(() =>
 // 平台表单默认值（常量）。platformConfigs 是「当前视频」的活状态，
 // 切换视频时按默认值 + 快照重建（applyVideoSnapshot）。
 const DEFAULT_PLATFORM_CONFIGS = {
-  douyin: { title: '', description: '', tags: ['AI动画', '古风', '萌娃'], aiContent: '内容由AI生成', isOriginal: false, scheduleTime: '', activityId: [], hotspotId: '', hotspotData: null, selectedTag: null, tagType: '', tagValue: '', mixId: '', mixData: null },
+  douyin: { title: '', description: '', tags: ['AI动画', '古风', '萌娃'], aiContent: '内容由AI生成', isOriginal: false, scheduleTime: '', activityId: [], hotspotId: '', hotspotData: null, selectedTag: null, tagType: '', tagValue: '', mixId: '', mixData: null, douyinAllowSave: false },
   xiaohongshu: { title: '', description: '', aiContent: '', isOriginal: false, scheduleTime: '', tags: ['AI动画', '古风', '萌娃'], collectionId: '', collectionName: '', collectionData: null },
   kuaishou: { title: '', description: '', aiContent: '内容为AI生成', isOriginal: false, scheduleTime: '', tags: ['AI动画', '古风', '萌娃'], ksAuthorService: '', ksMiniAppLink: '', ksLocationName: '', ksLocationData: null, ksVisibility: '所有人可见', ksAllowSameFrame: true, ksAllowDownload: false, ksNearbyShow: true },
   bilibili: { title: '', description: '', zone: '', tags: ['AI动画', '古风', '萌娃'], creationDeclaration: '', biliRepostSource: '', biliKeepSystemTags: true, isOriginal: false, scheduleTime: '', biliCollectionName: '', biliCollectionData: null, biliTopicName: '', biliTopicData: null, biliVisibility: 'public', biliCloseDanmaku: false, biliCloseComment: false, biliFeaturedComment: false, biliFansDynamic: '' },
@@ -1941,14 +1943,32 @@ function isDefaultTags(tags) {
     && META_DEFAULT_TAGS.every(t => tags.includes(t))
 }
 
-// 只补空字段：用户已填过的描述/标签不被覆盖；标签仍是默认值时才用文件名解析结果替换。
+// 描述等于标题 = 之前自动回填的旧值，换视频时应该跟着更新；
+// 用户自己写过的不同描述则保留。
+function isAutoDescription(existing) {
+  const desc = String(existing?.description || '').trim()
+  if (!desc) return true
+  const title = String(existing?.title || '').trim()
+  return !!title && desc === title
+}
+
+// 判断标签是否属于自动生成状态：空、默认三件套、或只有文件名解析出的专属标签。
+function isAutoTags(tags, metaTags) {
+  if (!Array.isArray(tags) || tags.length === 0 || isDefaultTags(tags)) return true
+  return tags.every(t => metaTags.includes(t))
+}
+
+// 描述只覆盖自动回填值；标签在公共 3 个基础上追加专属标签，不再整体替换。
 function metaPatch(existing, meta, withTitle) {
   const patch = {}
   if (withTitle) patch.title = meta.title
-  if (!String(existing?.description || '').trim()) patch.description = meta.description
-  const tags = existing?.tags
-  if (meta.tags.length && (!Array.isArray(tags) || tags.length === 0 || isDefaultTags(tags))) {
-    patch.tags = meta.tags
+  if (isAutoDescription(existing)) patch.description = meta.description
+  if (meta.tags.length && isAutoTags(existing?.tags, meta.tags)) {
+    const merged = [...META_DEFAULT_TAGS]
+    for (const t of [...(existing?.tags || []), ...meta.tags]) {
+      if (!merged.includes(t)) merged.push(t)
+    }
+    patch.tags = merged
   }
   return patch
 }
@@ -2604,8 +2624,102 @@ function applyVideoSnapshot(dd) {
 }
 
 // 活状态写回队列（切换/保存/提交/校验前调用）
+// 「所见即所发 · 合并只在前端」：为视频快照的每个待发布账号，算出它在发布界面上
+// 最终显示的那一份完整配置（4 级合并，与校验/界面同语义），整体固化成该账号的
+// accountOverrides。这样提交给后端时每个账号都带齐所有最终字段，后端原生
+// merge_config 的 accountOv 优先只会拿到这些值，不会再注入任何默认层 →
+// 合并/覆盖全部在前端完成，后端仅按值执行。视频号/快手/抖音等所有平台一致。
+// 从「当前发布界面 form 显示值」里识别作品声明语义。
+// 声明字段是平台特异的（视频号=channelsMarkTag / 抖音快手=aiContent / B站=creationDeclaration...），
+// 不能把 form 的字段名原样复制到别的平台账号。这里先反解成统一语义 none/ai，
+// 再用 DECLARATION_FIELD_MAP 映射成目标平台自己的字段名 + 选项文案。
+// 关键：只认「当前编辑平台」的声明字段，避免 form 残留别的平台字段时误判。
+// 返回 { semantic: 'none'|'ai', fromPlatform } 或 null（无法识别 = 不改）。
+function detectDeclarationSemantic(values) {
+  // 当前编辑平台：优先取选中账号的平台，否则用选中的平台层
+  let currentPk = ''
+  if (selectedAccountId.value) {
+    const acc = accountStore.accounts.find(a => String(a.id) === String(selectedAccountId.value))
+    currentPk = acc?.platform ? (platformNameToKey[acc.platform] || '') : ''
+  }
+  if (!currentPk) currentPk = selectedPlatform.value || ''
+
+  const arrEq = (a, b) => JSON.stringify(a) === JSON.stringify(b)
+  const check = (pk) => {
+    const mapping = DECLARATION_FIELD_MAP[pk]
+    if (!mapping || !mapping.field) return null
+    const v = values[mapping.field]
+    if (v === undefined || v === null || v === '') return null
+    if (mapping.none !== undefined && arrEq(v, mapping.none)) return { semantic: 'none', fromPlatform: pk }
+    if (mapping.ai !== undefined && arrEq(v, mapping.ai)) return { semantic: 'ai', fromPlatform: pk }
+    return null
+  }
+  // 1) 先按当前编辑平台精确识别
+  if (currentPk) {
+    const hit = check(currentPk)
+    if (hit) return hit
+  }
+  // 2) 当前平台识别不出时，再兜底遍历（覆盖草稿恢复后 selectedPlatform 为空的情况）
+  for (const pk of Object.keys(DECLARATION_FIELD_MAP)) {
+    if (pk === currentPk) continue
+    const hit = check(pk)
+    if (hit) return hit
+  }
+  return null
+}
+
+function freezeFinalConfigsIntoAccounts(snap) {
+  // 当前发布界面 form 的显示值 = 用户手填后的最终值（已排除媒体字段）。
+  // 以它为准归一化，保证"选中 A 手填、发布 A+B+C"时每个账号都拿到同一份所见值。
+  const formValues = {}
+  for (const key of Object.keys(form)) {
+    if (MEDIA_KEYS.has(key)) continue
+    formValues[key] = JSON.parse(JSON.stringify(form[key] ?? null))
+  }
+
+  // 识别界面上声明的语义（无需 / AI），供跨平台映射用。
+  const declared = detectDeclarationSemantic(formValues)
+
+  const accountOverrides = { ...(snap.accountOverrides || {}) }
+  for (const accountId of (snap.publishAccountIds || [])) {
+    const acc = accountStore.accounts.find(a => String(a.id) === String(accountId))
+    const platformKey = acc?.platform ? (platformNameToKey[acc.platform] || '') : ''
+    if (!platformKey) continue
+    // 先按界面显示值归一化该账号 override，再用与界面同语义的合并算出完整最终配置，
+    // 使后端 merge_config（accountOv 优先）拿到的就是这份完整值，不再注入默认层。
+    const normalized = {
+      ...(accountOverrides[accountId] || {}),
+      ...formValues,
+    }
+    // 作品声明跨平台映射：把界面显示的 none/ai 语义写到该账号自己平台的声明字段。
+    // 这样视频号选「无需标注」→ 抖音账号得到 aiContent='无需添加自主声明'，
+    // 快手得到 '内容无需添加声明'，不再各自落回平台默认的 AI 标注。
+    if (declared) {
+      const targetMapping = DECLARATION_FIELD_MAP[platformKey]
+      if (targetMapping && targetMapping[declared.semantic] !== undefined) {
+        normalized[targetMapping.field] = targetMapping[declared.semantic]
+      }
+    }
+    const overrideWithForm = { ...snap, accountOverrides: { ...accountOverrides, [accountId]: normalized } }
+    const finalCfg = resolveAccountConfigFor(overrideWithForm, platformKey, accountId)
+    // 映射后的声明字段要覆盖 finalCfg：resolveAccountConfigFor 按平台字段取值，
+    // 但 form 只带当前编辑平台的声明字段，目标平台字段需在合并后再次强制写入。
+    if (declared) {
+      const targetMapping = DECLARATION_FIELD_MAP[platformKey]
+      if (targetMapping && targetMapping[declared.semantic] !== undefined) {
+        finalCfg[targetMapping.field] = targetMapping[declared.semantic]
+      }
+    }
+    accountOverrides[accountId] = finalCfg
+  }
+  snap.accountOverrides = accountOverrides
+  return snap
+}
+
 function syncCurrentIntoQueue() {
-  videoQueue.value[currentVideoIndex.value] = snapshotLiveVideo()
+  let snap = snapshotLiveVideo()
+  snap = freezeFinalConfigsIntoAccounts(snap)
+  videoQueue.value[currentVideoIndex.value] = snap
 }
 
 // —— 队列栏展示信息 ——

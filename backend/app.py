@@ -1176,7 +1176,7 @@ def postVideo():
                 ks_location_name=data.get('ksLocationName', ''),
                 ks_visibility=data.get('ksVisibility', ''),
                 ks_allow_same_frame=data.get('ksAllowSameFrame') if data.get('ksAllowSameFrame') is not None else True,
-                ks_allow_download=data.get('ksAllowDownload') if data.get('ksAllowDownload') is not None else True,
+                ks_allow_download=data.get('ksAllowDownload') if data.get('ksAllowDownload') is not None else False,
                 ks_nearby_show=data.get('ksNearbyShow') if data.get('ksNearbyShow') is not None else True,
                 # 微信公众号特有参数
                 is_original=data.get('isOriginal', False),

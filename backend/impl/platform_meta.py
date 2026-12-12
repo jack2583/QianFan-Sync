@@ -89,6 +89,7 @@ PLATFORM_META: dict[str, dict] = {
             {"key": "tagValue", "label": "标签值", "type": "input"},
             {"key": "mixId", "label": "合集", "type": "mixSelect", "note": "合集 ID，可调 douyin_mix_list 获取"},
             {"key": "scheduleTime", "label": "定时发布", "type": "datetime", "placeholder": "yyyy-MM-dd HH:mm:ss"},
+            {"key": "douyinAllowSave", "label": "允许保存视频", "type": "switch", "note": "默认关闭：他人不可下载/保存此作品"},
         ],
         "note": "话题总数 ≤ 5（描述 #xxx + 活动 + 标签）",
     },
@@ -369,9 +370,9 @@ PLATFORM_META: dict[str, dict] = {
 
 # 各平台发布配置初始值（与 PublishCenter.vue DEFAULT_PLATFORM_CONFIGS 保持同步）
 DEFAULT_CONFIGS: dict[str, dict] = {
-    "douyin": {"title": "", "description": "", "tags": [], "aiContent": "", "isOriginal": False, "scheduleTime": "", "activityId": [], "hotspotId": "", "hotspotData": None, "selectedTag": None, "tagType": "", "tagValue": "", "mixId": "", "mixData": None},
+    "douyin": {"title": "", "description": "", "tags": [], "aiContent": "", "isOriginal": False, "scheduleTime": "", "activityId": [], "hotspotId": "", "hotspotData": None, "selectedTag": None, "tagType": "", "tagValue": "", "mixId": "", "mixData": None, "douyinAllowSave": False},
     "xiaohongshu": {"title": "", "description": "", "aiContent": "", "isOriginal": False, "scheduleTime": "", "tags": [], "collectionId": "", "collectionName": "", "collectionData": None},
-    "kuaishou": {"title": "", "description": "", "aiContent": "", "isOriginal": False, "scheduleTime": "", "tags": [], "ksAuthorService": "", "ksMiniAppLink": "", "ksLocationName": "", "ksLocationData": None, "ksVisibility": "所有人可见", "ksAllowSameFrame": True, "ksAllowDownload": True, "ksNearbyShow": True},
+    "kuaishou": {"title": "", "description": "", "aiContent": "", "isOriginal": False, "scheduleTime": "", "tags": [], "ksAuthorService": "", "ksMiniAppLink": "", "ksLocationName": "", "ksLocationData": None, "ksVisibility": "所有人可见", "ksAllowSameFrame": True, "ksAllowDownload": False, "ksNearbyShow": True},
     "bilibili": {"title": "", "description": "", "zone": "", "tags": [], "creationDeclaration": "", "biliRepostSource": "", "biliKeepSystemTags": True, "isOriginal": False, "scheduleTime": "", "biliCollectionName": "", "biliCollectionData": None, "biliTopicName": "", "biliVisibility": "public", "biliCloseDanmaku": False, "biliCloseComment": False, "biliFeaturedComment": False, "biliFansDynamic": ""},
     "channels": {"title": "", "description": "", "isOriginal": False, "scheduleTime": "", "tags": [], "channelsCollectionName": "", "channelsCollectionData": None, "channelsLocationName": "", "channelsLocationData": None, "channelsActivityName": "", "channelsActivityData": None, "channelsMarkTag": "无需标注", "channelsShootDate": "", "channelsShootRegion": [], "channelsRepostSource": "", "channelsDrama": [], "channelsLinkType": "", "channelsLinkArticleUrl": "", "channelsRedEnvelopeUrl": ""},
     "baijiahao": {"title": "", "description": "", "isOriginal": False, "scheduleTime": "", "tags": []},

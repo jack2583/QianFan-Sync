@@ -161,16 +161,20 @@ def merge_config(common, platform_default, platform_ov, account_ov):
             account_ov.get(field), platform_ov.get(field), platform_default.get(field)
         )
 
-    # 快手互动设置三项(布尔):快手发布页默认全勾选,缺省(旧草稿未存过该键)
-    # 视为 True 保持页面默认,不能落入 _first_bool 的 False 兜底
-    for field in ('ksAllowSameFrame', 'ksAllowDownload', 'ksNearbyShow'):
+    # 快手互动设置(布尔):缺省(旧草稿未存过该键)按页面默认处理。
+    # ksAllowDownload 默认 False（不允许下载/保存作品）；其余两项默认 True。
+    # 抖音「保存权限」douyinAllowSave 同样默认 False（不允许下载/保存作品）。
+    for field, default_val in (
+        ('ksAllowSameFrame', True), ('ksAllowDownload', False), ('ksNearbyShow', True),
+        ('douyinAllowSave', False),
+    ):
         first = next(
             (v for v in (
                 account_ov.get(field), platform_ov.get(field), platform_default.get(field)
             ) if v is not None),
             None,
         )
-        platform_specific[field] = True if first is None else bool(first)
+        platform_specific[field] = default_val if first is None else bool(first)
 
     return {
         'title': title,
@@ -542,6 +546,9 @@ def build_platform_kwargs(merged, common, account):
         'ks_location_name': merged.get('ksLocationName', '') or '',
         'ks_visibility': merged.get('ksVisibility', '') or '',
         'ks_allow_same_frame': bool(merged.get('ksAllowSameFrame', True)),
-        'ks_allow_download': bool(merged.get('ksAllowDownload', True)),
+        # 快手「允许下载此作品」默认关闭：他人不可下载/保存此作品
+        'ks_allow_download': bool(merged.get('ksAllowDownload', False)),
         'ks_nearby_show': bool(merged.get('ksNearbyShow', True)),
+        # 抖音「保存权限」默认关闭：他人不可下载/保存此作品
+        'douyin_allow_save': bool(merged.get('douyinAllowSave', False)),
     }

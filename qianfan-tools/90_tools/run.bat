@@ -4,7 +4,7 @@ set "PY=D://DSH//social-auto-upload//QianFan-Sync//backend//.venv//Scripts//pyth
 if not exist "%PY%" set "PY=python"
 
 REM ===== 分类参数：直接改引号内的值；留空则不设置分类 =====
-set "QF_CATEGORY=八灵不服老"
+set "QF_CATEGORY=AI动画"
 
 REM Double-click (no args): prepare/check/upload/retry one video at a time.
 if "%~1"=="" goto :full

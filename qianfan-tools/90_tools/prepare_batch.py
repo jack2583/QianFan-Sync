@@ -231,8 +231,8 @@ def parse_filename(video: Path, item_id: str) -> tuple[str, list[str], bool]:
         tag = tag.strip(DECOR)
         if tag and tag.lower() not in {t.lower() for t in tags}:
             tags.append(tag)
-    if not tags:
-        tags = list(DEFAULT_TAGS)
+    # 公共标签始终保留，专属标签追加，不整体替换
+    tags = list(DEFAULT_TAGS) + [t for t in tags if t not in DEFAULT_TAGS]
 
     return title, tags, need_manual
 

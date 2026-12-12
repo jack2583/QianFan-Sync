@@ -451,6 +451,10 @@ def build_draft_data(meta: dict, video_data: dict, cover_data: dict, cfg: dict) 
     # 描述为空时回退到标题，避免发布页描述栏空白；后续可用 run.bat review 改写
     description = (meta.get("description") or "").strip() or meta["title"]
 
+    # 公共标签始终保留，文件名解析出的专属标签追加在后面，不再整体替换
+    default_tags = ["AI动画", "古风", "萌娃"]
+    tags = list(default_tags) + [t for t in meta.get("tags", []) if t not in default_tags]
+
     # 配置里只写了 douyin，但发布页还要能切到视频号等平台。
     # 把 channels 一起写进草稿，否则发布页走平台默认值「无需标注」，描述也为空。
     platforms = list(cfg.get("platforms") or ["douyin"])
@@ -462,7 +466,7 @@ def build_draft_data(meta: dict, video_data: dict, cover_data: dict, cfg: dict) 
         pc = {
             "title": meta["title"],
             "description": description,
-            "tags": meta["tags"],
+            "tags": tags,
             "aiContent": meta["aiContent"],
             "isOriginal": meta["isOriginal"],
             "scheduleTime": "",
